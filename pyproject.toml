@@ -11,6 +11,8 @@ dependencies = ["jax==0.4.38", "flax==0.10.4", "optax==0.2.5", "orbax-checkpoint
 
 [project.optional-dependencies]
 dev = ["pytest>=8", "mypy>=1.15", "ruff>=0.9", "build"]
+vtk = ["vtk>=9.3,<10"]
+onnx = ["onnx>=1.16,<2", "onnxruntime>=1.18,<2"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

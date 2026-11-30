@@ -26,3 +26,38 @@ Two independent review axes compared the implementation with the approved pre-im
 Local verification used Python 3.13.12, JAX/jaxlib 0.4.38, Flax 0.10.4, Optax 0.2.5, and Orbax 0.11.5 on x86_64 macOS CPU. These are deliberately pinned compatibility versions, not current-release support. The suite emitted 51 Flax State deprecation warnings; they are a known adapter-maintenance requirement, not suppressed failures.
 
 A CPU CI workflow is provided for Python 3.11 and 3.13 on Linux, but remote CI has not run because no external repository is configured. GPU execution, cross-platform bitwise equivalence, mid-epoch recovery, current-backend migration, and real-data validation remain unverified or deferred as documented. Checkpoint continuation assumes the same runtime, dataset, batching, and reproducible external-factory behaviour.
+
+## VTK and ONNX deployment
+
+Validated on x86_64 macOS CPU with Python 3.11.10, the pinned JAX/Flax runtime,
+VTK 9.7.2, ONNX 1.23.2, and Python ONNX Runtime 1.23.2. Native compilation used
+Clang 19.1.7, VTK 9.7.2, ONNX Runtime C++ 1.22.2 and nlohmann_json 3.12.0 in a
+temporary conda-forge prefix.
+
+- Existing suite: `python -m pytest -q --ignore=tests/test_vtk_onnx.py`:
+  **68 passed**, 148.15 seconds.
+- Deployment suite: `MLP_JAX_CPP_BINARY=/tmp/mlp-jax-cpp-build/vtk_infer
+  python -m pytest tests/test_vtk_onnx.py -q`: **20 passed**, 29.78 seconds.
+  These run the compiled C++ executable, with no native tests skipped.
+- Mypy: success across 14 source modules. Ruff: source, tests and examples pass;
+  modified/new Python modules also pass the formatting check.
+- Isolated `python -m build`: wheel and sdist built successfully. Wheel inspection
+  confirms both new modules and both optional dependency extras are packaged.
+- `python examples/vtk_pod_onnx.py /tmp/mlp-jax-vtk-demo`: complete synthetic
+  VTK training/export example passed. Sparse held-out relative L2 was approximately
+  `1.08e-7`; conditioning was approximately `1.30`.
+- Compiled `vtk_infer PACKAGE --check` passed for both example packages, with
+  maximum absolute differences of `0` (parameter POD) and `4.77e-7` (sparse POD).
+
+Deployment tests cover float32/float64 and all four built-in MLP activations,
+dynamic batches, physical reconstruction, explicit parameter tables, observation-only
+input, point/cell fields and selected vector components, PVTU piece assembly,
+PVD sequences, 2D/3D geometric sampling, rank-deficient sensors, mesh rejection
+(including polyhedron face topology), unsupported export components and overwrite.
+Flax State deprecation warnings remain visible.
+
+These are synthetic integration checks, not validation against a user's CFD data.
+Deployment currently requires a fixed ordered mesh, fixed sensor IDs, supported
+built-in MLP/POD operations, and CPU ONNX Runtime. Geometry sampling selects
+existing entries; it does not interpolate. Non-POD architectures can use the shared
+VTK adapters but do not yet have ONNX lowering. See [usage and limits](vtk-onnx.md).

@@ -258,6 +258,18 @@ class PODSurrogate:
         }
         write_artifact(path, meta, tree)
 
+    def export_onnx(self, path, dataset, *, validation_inputs, validation_fields):
+        """Export physical inference, mesh and held-out parity fixtures (optional extra)."""
+        from .onnx_export import export_pod
+
+        return export_pod(
+            self,
+            path,
+            dataset,
+            validation_inputs=validation_inputs,
+            validation_fields=validation_fields,
+        )
+
     def evaluate(self, x, fields):
         fields = jnp.asarray(fields)
         true_coefficients = self.pod.project(fields)
@@ -320,3 +332,102 @@ def load_surrogate(path):
 
 # Register built-in transforms lazily with the optional application module.
 register_component("StandardScaler", StandardScaler)
+
+
+class SparsePOD:
+    """Recover POD coefficients from fixed entries observing all selected channels.
+
+    Fit POD on training snapshots first. Construction freezes the reconstruction
+    matrix; do not refit or mutate that POD afterwards.
+    """
+
+    def __init__(self, pod, sensor_ids, schema):
+        if len(pod.sample_shape) != 2:
+            raise ValueError("Sparse POD requires (mesh entries, field channels) snapshots")
+        ids = np.asarray(sensor_ids)
+        if (
+            ids.ndim != 1
+            or not len(ids)
+            or not np.issubdtype(ids.dtype, np.integer)
+            or len(np.unique(ids)) != len(ids)
+            or (ids < 0).any()
+            or (ids >= pod.sample_shape[0]).any()
+        ):
+            raise ValueError("Sensors must be unique integer mesh entry IDs")
+        self.sensor_ids = ids.astype(np.int64)
+        self.sample_shape = tuple(pod.sample_shape)
+        if len(schema.names) != self.sample_shape[1]:
+            raise ValueError("Schema channels must match the POD fields")
+        self.schema = schema
+        self.basis, self.mean = np.array(pod.basis), np.array(pod.mean)
+        channels = self.sample_shape[1]
+        self.flat_ids = (ids[:, None] * channels + np.arange(channels)).reshape(-1)
+        sampled_basis = self.basis[self.flat_ids]
+        # Diagnose in the deployment precision, even though the factorisation is float64.
+        singular = np.linalg.svd(sampled_basis.astype(np.float64), compute_uv=False)
+        tolerance = max(sampled_basis.shape) * np.finfo(self.basis.dtype).eps
+        if len(singular) < pod.rank or singular[-1] <= tolerance * singular[0]:
+            raise ValueError(
+                "Rank-deficient sensor selection; add or move sensors or reduce POD rank"
+            )
+        self.condition_number = float(singular[0] / singular[-1])
+        self.inverse = np.linalg.pinv(sampled_basis.astype(np.float64)).astype(self.basis.dtype)
+
+    def observations(self, fields):
+        fields = np.asarray(fields, dtype=self.basis.dtype)
+        if (
+            fields.ndim != 3
+            or fields.shape[1:] != self.sample_shape
+            or not np.isfinite(fields).all()
+        ):
+            raise ValueError("Expected finite full fields matching the POD mesh and channels")
+        return fields[:, self.sensor_ids, :]
+
+    def predict_array(self, observations):
+        values = np.asarray(observations, dtype=self.basis.dtype)
+        expected = (len(self.sensor_ids), self.sample_shape[1])
+        if values.ndim != 3 or values.shape[1:] != expected or not np.isfinite(values).all():
+            raise ValueError(
+                "Expected finite (cases, sensors, channels) observations in sensor order"
+            )
+        coefficients = (values.reshape(len(values), -1) - self.mean[self.flat_ids]) @ self.inverse.T
+        return (coefficients @ self.basis.T + self.mean).reshape((-1, *self.sample_shape))
+
+    def evaluate(self, fields):
+        fields = np.asarray(fields, dtype=self.basis.dtype)
+        return {
+            "condition_number": self.condition_number,
+            "per_channel": field_errors(self.predict_array(self.observations(fields)), fields),
+        }
+
+    def export_onnx(self, path, dataset, *, validation_fields):
+        from .onnx_export import export_sparse_pod
+
+        return export_sparse_pod(self, path, dataset, validation_fields=validation_fields)
+
+
+def field_errors(prediction, reference):
+    """Per-channel physical RMSE and relative L2, computed in float64."""
+    prediction, reference = (
+        np.asarray(prediction, dtype=np.float64),
+        np.asarray(reference, dtype=np.float64),
+    )
+    if (
+        prediction.shape != reference.shape
+        or reference.ndim != 3
+        or not len(reference)
+        or not np.isfinite(prediction).all()
+        or not np.isfinite(reference).all()
+    ):
+        raise ValueError("Expected matching finite nonempty physical field batches")
+    difference = prediction - reference
+    return [
+        {
+            "rmse": float(np.sqrt(np.mean(difference[..., i] ** 2))),
+            "relative_l2": float(
+                np.linalg.norm(difference[..., i])
+                / max(float(np.linalg.norm(reference[..., i])), 1e-30)
+            ),
+        }
+        for i in range(reference.shape[-1])
+    ]

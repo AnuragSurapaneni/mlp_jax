@@ -98,3 +98,12 @@ Local issue tickets and their dependencies live in `.scratch/jax-nn-library/`. T
 See [the case-agnostic templates](docs/navier-stokes.md) for incompressible and
 compressible 2D/3D steady/unsteady PINNs, structured-grid CNNs, mesh GNNs,
 normalization, boundary constraints, examples and validation limits.
+
+## VTK data and ONNX deployment
+
+Optional shared VTK adapters support fixed-mesh VTU/PVTU/PVD training data, explicit
+point/cell fields, and ID/line/box sampling. POD pipelines export complete physical
+inference to ONNX, including parameter-driven prediction or sparse-observation
+reconstruction. A standalone C++/VTK consumer writes results for ParaView.
+See [VTK/ONNX usage and validation](docs/vtk-onnx.md) and run
+`python examples/vtk_pod_onnx.py /tmp/vtk-demo` after installing `.[vtk,onnx]`.
