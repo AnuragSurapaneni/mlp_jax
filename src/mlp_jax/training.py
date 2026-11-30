@@ -7,6 +7,7 @@ import jax.numpy as jnp
 import optax
 import numpy as np
 from .models import precision
+from .graphs import Graph, input_array, sample_count, validate_graph
 from .parameters import grouped_optimizer
 
 
@@ -82,7 +83,13 @@ class Trainer:
         self.history = []
 
     def initialize(self, example_input):
-        self.input_shape = (1, *jnp.shape(example_input)[1:])
+        self.input_shape = (
+            None if isinstance(example_input, Graph) else (1, *jnp.shape(example_input)[1:])
+        )
+        self.input_example = jax.tree.map(
+            lambda leaf: jax.ShapeDtypeStruct(leaf.shape, leaf.dtype),
+            input_array(example_input, self.dtype),
+        )
         params, state = self.model.init(self.seed, example_input, str(self.dtype))
         self.tx = grouped_optimizer(
             params, self.optimizer, self.frozen, self.groups, self.default_group
@@ -101,7 +108,9 @@ class Trainer:
 
     def make_step(self):
         if self.train_step is not None:
-            return jax.jit(self.train_step)
+            return jax.jit(
+                self.train_step.bind(self) if hasattr(self.train_step, "bind") else self.train_step
+            )
 
         def step(state, batch):
             key, next_key = jax.random.split(state.rng)
@@ -127,9 +136,13 @@ class Trainer:
     def _batch(self, batch):
         if not isinstance(batch, Batch):
             raise ValueError("Iterators must return Batch objects")
-        x = jnp.asarray(batch.inputs, self.dtype)
+        x = input_array(batch.inputs, self.dtype)
         y = None if batch.targets is None else jnp.asarray(batch.targets, self.dtype)
-        if x.ndim < 2 or len(x) == 0 or (y is not None and (y.ndim < 1 or len(x) != len(y))):
+        if isinstance(x, Graph):
+            validate_graph(x)
+        elif x.ndim < 2 or len(x) == 0:
+            raise ValueError("Inputs require nonempty sample dimensions")
+        if y is not None and (y.ndim < 1 or sample_count(x) != len(y)):
             raise ValueError("Inputs and targets require matching nonempty sample dimensions")
         return Batch(x, y, batch.auxiliary)
 
@@ -149,11 +162,15 @@ class Trainer:
         if y is None and not callable(x):
             raise ValueError("Provide arrays with targets or a restartable factory(epoch) of Batch")
         arrays = None if callable(x) else self._batch(Batch(x, y))
+        if arrays is not None and isinstance(arrays.inputs, Graph) and (batch_size or shuffle):
+            raise ValueError("Batch/shuffle whole graphs with a restartable Batch factory")
         compiled = None
         compiled_signature = None
         for _ in range(epochs):
             if arrays is None:
                 batches = x(self.epoch)
+            elif isinstance(arrays.inputs, Graph):
+                batches = [arrays]
             else:
                 count = len(arrays.inputs)
                 order = np.arange(count)
@@ -186,16 +203,22 @@ class Trainer:
                     )
                 ):
                     raise ValueError("Custom step changed state structure, shape, or dtype")
-                n = len(batch.inputs)
+                n = sample_count(batch.inputs)
                 for name, value in metrics.items():
                     if jnp.ndim(value) != 0:
                         raise ValueError("Step metrics must be scalar")
-                    totals[name] = totals.get(name, 0.0) + float(value) * n
+                    if name.startswith("min/"):
+                        totals[name] = float(np.minimum(totals.get(name, np.inf), float(value)))
+                    else:
+                        totals[name] = totals.get(name, 0.0) + float(value) * n
                 self.state = candidate
                 samples += n
             if samples == 0:
                 raise ValueError("Batch factory returned an empty epoch")
-            record = {name: value / samples for name, value in totals.items()}
+            record = {
+                name: value if name.startswith("min/") else value / samples
+                for name, value in totals.items()
+            }
             if validation_data is not None:
                 validation = self._batch(Batch(*validation_data))
                 record["val_loss"] = float(
@@ -238,7 +261,9 @@ class Trainer:
     def predict(self, x):
         if self.state is None:
             raise ValueError("Initialise or fit the model before prediction")
+        if isinstance(x, Graph):
+            validate_graph(x)
         result, _ = self.model.apply(
-            self.state.params, self.state.model_state, jnp.asarray(x, self.dtype)
+            self.state.params, self.state.model_state, input_array(x, self.dtype)
         )
         return result

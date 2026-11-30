@@ -1,6 +1,6 @@
 # mlp-jax
 
-Small JAX neural networks with a familiar training interface and explicit advanced control. Initial applications cover steady, fixed-mesh CFD represented by POD coefficients. CNN/GNN layers and PDE-specific PINNs are future work.
+Small JAX neural networks with a familiar training interface and explicit advanced control. Applications include fixed-mesh CFD represented by POD coefficients, structured-grid CNNs, mesh GNNs, and case-agnostic Navier–Stokes PINN templates.
 
 ## Installation and supported environment
 
@@ -92,3 +92,9 @@ python -m build
 The optional backend comparison additionally requires Equinox, as documented in the backend evaluation. It is not a runtime dependency.
 
 Local issue tickets and their dependencies live in `.scratch/jax-nn-library/`. The primary public test boundary is train → predict → export/load, supplemented by numerical tests for derivatives, parameter control, and continuation.
+
+## Navier–Stokes, CNNs and mesh GNNs
+
+See [the case-agnostic templates](docs/navier-stokes.md) for incompressible and
+compressible 2D/3D steady/unsteady PINNs, structured-grid CNNs, mesh GNNs,
+normalization, boundary constraints, examples and validation limits.

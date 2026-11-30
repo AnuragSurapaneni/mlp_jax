@@ -53,3 +53,10 @@ Add CNN support against a structured-grid task, then GNN support against a mesh/
 Review the foundation/API before phase 1, exported artifact contract before phase 3, and scientific validation protocol before phase 6. Keep architecture/configuration schemas small and versioned. Revisit decisions using concrete failing requirements rather than attempting transparent backend interchangeability.
 
 Defer distributed training, automatic mixed precision, arbitrary Python-object serialisation, cross-framework compatibility, C++/non-Python deployment, changing geometries, and transient rollout to separately scoped work.
+
+## Delivered Navier–Stokes extension
+
+The structured-grid CNN, explicit mesh GNN, and coordinate PINN templates are
+implemented. See [the extension guide](navier-stokes.md) for case-agnostic 2D/3D
+steady/unsteady residuals, training contracts, examples, and validation limits.
+Real CFD datasets and accuracy benchmarks remain separate work.

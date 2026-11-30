@@ -4,6 +4,7 @@ from typing import Any
 import jax
 import jax.numpy as jnp
 from flax import nnx
+from .graphs import input_array
 
 
 def precision(dtype):
@@ -21,11 +22,11 @@ class Layer:
         dtype = precision(dtype)
         params, state = self.initialise(jax.random.PRNGKey(seed), dtype)
         if example_input is not None:
-            self.apply(params, state, jnp.asarray(example_input, dtype))
+            self.apply(params, state, input_array(example_input, dtype))
         return params, state
 
     def apply(self, params, state, x, training=False, rng=None):
-        return self.forward(params, state, jnp.asarray(x), training, rng)
+        return self.forward(params, state, input_array(x), training, rng)
 
     def initialise(self, key, dtype):
         raise NotImplementedError

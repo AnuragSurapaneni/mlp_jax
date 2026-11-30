@@ -12,11 +12,28 @@ import numpy as np
 import orbax.checkpoint as ocp
 from .models import Layer, Linear, MLP, Sequential, Tanh, ReLU, Sigmoid, SiLU, Dropout, LayerNorm
 from .training import Adam, MSE, Trainer
+from .graphs import Graph
+from .spatial import Conv2D, UNet2D, MeshGNN
+from .pinn import CoordinateField, PINNStep
 
 LAYERS = {
-    cls.__name__: cls for cls in [Linear, Sequential, Tanh, ReLU, Sigmoid, SiLU, Dropout, LayerNorm]
+    cls.__name__: cls
+    for cls in [
+        Linear,
+        Sequential,
+        Tanh,
+        ReLU,
+        Sigmoid,
+        SiLU,
+        Dropout,
+        LayerNorm,
+        Conv2D,
+        UNet2D,
+        MeshGNN,
+        CoordinateField,
+    ]
 }
-COMPONENTS = {"Adam": Adam, "MSE": MSE}
+COMPONENTS = {"Adam": Adam, "MSE": MSE, "PINNStep": PINNStep}
 
 
 def register_layer(name, cls):
@@ -97,6 +114,26 @@ def versions():
     }
 
 
+def input_spec(example):
+    if isinstance(example, Graph):
+        return {
+            "type": "graph",
+            "arrays": [{"shape": list(x.shape), "dtype": str(x.dtype)} for x in example],
+        }
+    return {"type": "array", "shape": [1, *example.shape[1:]], "dtype": str(example.dtype)}
+
+
+def example_from_metadata(meta):
+    spec = meta.get("input_spec")
+    if spec is None:
+        return jnp.zeros(meta["input_shape"], meta["dtype"])
+    if spec["type"] == "graph":
+        return Graph(*(jnp.zeros(x["shape"], x["dtype"]) for x in spec["arrays"]))
+    if spec["type"] != "array":
+        raise ValueError("Unknown input specification")
+    return jnp.zeros(spec["shape"], spec["dtype"])
+
+
 def metadata(trainer, kind):
     if trainer.state is None:
         raise ValueError("Initialise or fit before saving")
@@ -105,7 +142,9 @@ def metadata(trainer, kind):
         "kind": kind,
         "model": layer_config(trainer.model),
         "dtype": str(trainer.dtype),
-        "input_shape": list(trainer.input_shape),
+        "input_shape": None if trainer.input_shape is None else list(trainer.input_shape),
+        "input_spec": input_spec(trainer.input_example),
+        "provenance": trainer.provenance,
         "dependencies": versions(),
     }
 
@@ -173,10 +212,11 @@ def load_model(path):
     meta = read_metadata(path, "network")
     model = build_layer(meta["model"])
     result = Trainer(model, dtype=meta["dtype"])
-    result.initialize(jnp.zeros(meta["input_shape"], result.dtype))
+    result.initialize(example_from_metadata(meta))
     assert result.state is not None
     restored = read_arrays(path, {"params": result.state.params, "state": result.state.model_state})
     result.state = result.state._replace(params=restored["params"], model_state=restored["state"])
+    result.provenance = meta.get("provenance", {})
     return result
 
 
@@ -213,7 +253,7 @@ def load_checkpoint(path):
         groups={name: build_component(opt) for name, opt in meta["groups"].items()},
         default_group=meta["default_group"],
     )
-    result.initialize(jnp.zeros(meta["input_shape"], result.dtype))
+    result.initialize(example_from_metadata(meta))
     result.state = read_arrays(path, result.state)
     result.epoch, result.history, result.provenance = (
         meta["epoch"],
