@@ -48,8 +48,6 @@ def check_derivatives(dtype):
     assert trainer.history[-1]["loss"] < 1e-5
 
 
-
-
 @pytest.mark.parametrize("dtype", ["float32", "float64"])
 def test_derivative_residual_workflow_in_isolated_precision_modes(dtype):
     import os
