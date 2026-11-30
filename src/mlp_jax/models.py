@@ -78,25 +78,27 @@ def initialiser(value):
     return choices[value]
 
 
-class Tanh(Layer):
+class StatelessLayer(Layer):
     def initialise(self, key, dtype):
         return {}, {}
 
+
+class Tanh(StatelessLayer):
     def forward(self, params, state, x, training, key):
         return jnp.tanh(x), state
 
 
-class ReLU(Tanh):
+class ReLU(StatelessLayer):
     def forward(self, params, state, x, training, key):
         return jax.nn.relu(x), state
 
 
-class Sigmoid(Tanh):
+class Sigmoid(StatelessLayer):
     def forward(self, params, state, x, training, key):
         return jax.nn.sigmoid(x), state
 
 
-class SiLU(Tanh):
+class SiLU(StatelessLayer):
     def forward(self, params, state, x, training, key):
         return jax.nn.silu(x), state
 
@@ -137,7 +139,7 @@ class MLP(Sequential):
         super().__init__(*layers)
 
 
-class Dropout(Tanh):
+class Dropout(StatelessLayer):
     def __init__(self, rate=0.5):
         if not 0 <= rate < 1:
             raise ValueError("Dropout rate must be in [0, 1)")

@@ -42,6 +42,8 @@ Set `dtype="float64"` only after enabling `jax.config.update("jax_enable_x64", T
 
 A restartable `factory(epoch)` returns `Batch(inputs, targets, auxiliary)` objects. Targets can be absent when a custom step/loss supports that. Auxiliary data must be a JAX-compatible PyTree; keep structure and non-batch shapes stable to avoid recompilation. Factories own reproducible external ordering and restart from the supplied epoch. One-shot iterators are rejected.
 
+POD transforms can be replaced using `input_transform` and `target_transform`. Register their classes with `register_component`; they implement `get_config`, `fit`, `transform`, `inverse`, `get_state`, `state_template(features, dtype)`, and `restore(state)`. Configuration is JSON; fitted state is a numerical PyTree. Custom transforms must preserve feature dimensions and validate fitted state on restoration.
+
 Custom losses have signature `(prediction, target, auxiliary) -> scalar`. Complete custom steps have signature `(TrainingState, Batch) -> (TrainingState, scalar_metrics_dict)` and are JIT-compiled. State contains parameters, model state, optimiser state, random key, and step. A custom step owns all its updates and key splitting exactly once; the default step handles these automatically. The trainer validates the returned tree structure, shapes, and dtypes. Metric values must be sample-mean scalars for correct weighted aggregation.
 
 Validation uses inference mode; epoch metrics weight each batch by its number of samples. Callbacks receive `(trainer, metrics)` after each complete epoch; returning `False` stops cleanly. `fit(..., epochs=n)` runs n additional epochs. Histories and epoch counters accumulate.
@@ -76,6 +78,7 @@ Real CFD validation, real-fuel closures, and scientific accuracy claims require 
 ```bash
 python examples/nonlinear_regression.py
 python examples/custom_training.py
+python examples/regularised_mlp.py
 python examples/synthetic_pod.py
 python examples/physical_derivatives.py
 python examples/thermochemical_state.py

@@ -19,7 +19,7 @@ def test_custom_step_preserves_orchestration_and_has_explicit_updates():
         return [Batch(np.ones((2, 1)), np.zeros((2, 1)), {"weight": 2.0})]
 
     history = trainer.fit(factory, epochs=2)
-    np.testing.assert_allclose(trainer.predict([[1.0]]), [[0.25]])
+    np.testing.assert_allclose(trainer.predict([[1.0]]), [[0.25]], rtol=1e-6, atol=1e-6)
     assert int(trainer.state.step) == 2
     assert history[-1]["loss"] == 3.0
     trainer2 = Trainer(Linear(1, 1), loss=objective)

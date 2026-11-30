@@ -3,9 +3,29 @@
 from dataclasses import dataclass
 import jax.numpy as jnp
 import numpy as np
+from .persistence import register_component
 
 
 class StandardScaler:
+    def get_config(self):
+        return {}
+
+    @staticmethod
+    def state_template(features, dtype):
+        return {"mean": jnp.zeros(features, dtype), "scale": jnp.zeros(features, dtype)}
+
+    def get_state(self):
+        return {"mean": self.mean, "scale": self.scale}
+
+    def restore(self, state):
+        if (
+            not all(np.isfinite(value).all() for value in state.values())
+            or (np.asarray(state["scale"]) <= 0).any()
+        ):
+            raise ValueError("Scaler state requires finite means and positive finite scales")
+        self.mean, self.scale = state["mean"], state["scale"]
+        return self
+
     def fit(self, values):
         values = np.asarray(values)
         if values.ndim != 2 or len(values) < 1 or not np.isfinite(values).all():
@@ -54,6 +74,27 @@ class POD:
         self.mean = jnp.asarray(mean)
         self.weights = jnp.asarray(weights)
         self.basis = jnp.asarray(vt[: self.rank].T / np.sqrt(weights)[:, None])
+        return self
+
+    def get_state(self):
+        return {"mean": self.mean, "basis": self.basis, "weights": self.weights}
+
+    def state_template(self, sample_shape, dtype):
+        n = int(np.prod(sample_shape))
+        return {
+            "mean": jnp.zeros(n, dtype),
+            "basis": jnp.zeros((n, self.rank), dtype),
+            "weights": jnp.zeros(n, dtype),
+        }
+
+    def restore(self, state, sample_shape):
+        if (
+            not all(np.isfinite(value).all() for value in state.values())
+            or (np.asarray(state["weights"]) <= 0).any()
+        ):
+            raise ValueError("POD assets require finite values and positive weights")
+        self.sample_shape = tuple(sample_shape)
+        self.mean, self.basis, self.weights = state["mean"], state["basis"], state["weights"]
         return self
 
     def project(self, snapshots):
@@ -112,7 +153,17 @@ def simulation_split(simulation_ids, seed=0, train_fraction=0.6, validation_frac
 
 
 class PODSurrogate:
-    def __init__(self, trainer, schema, input_names, rank, weights=None, input_units=None):
+    def __init__(
+        self,
+        trainer,
+        schema,
+        input_names,
+        rank,
+        weights=None,
+        input_units=None,
+        input_transform=None,
+        target_transform=None,
+    ):
         if not input_names or len(set(input_names)) != len(input_names):
             raise ValueError("Unique input names required")
         self.trainer, self.schema = trainer, schema
@@ -121,7 +172,8 @@ class PODSurrogate:
         if len(self.input_units) != len(self.input_names):
             raise ValueError("Input units must match inputs")
         self.pod = POD(rank, weights)
-        self.input_scaler, self.target_scaler = StandardScaler(), StandardScaler()
+        self.input_scaler = input_transform if input_transform is not None else StandardScaler()
+        self.target_scaler = target_transform if target_transform is not None else StandardScaler()
 
     def inputs(self, x):
         if isinstance(x, dict):
@@ -183,7 +235,7 @@ class PODSurrogate:
 
     def export(self, path):
         from dataclasses import asdict
-        from .persistence import metadata, write_artifact
+        from .persistence import metadata, write_artifact, component_config
 
         meta = metadata(self.trainer, "pod")
         meta.update(
@@ -193,18 +245,16 @@ class PODSurrogate:
                 "input_units": self.input_units,
                 "rank": self.pod.rank,
                 "sample_shape": list(self.pod.sample_shape),
+                "input_transform": component_config(self.input_scaler),
+                "target_transform": component_config(self.target_scaler),
             }
         )
         tree = {
             "params": self.trainer.state.params,
             "state": self.trainer.state.model_state,
-            "input_mean": self.input_scaler.mean,
-            "input_scale": self.input_scaler.scale,
-            "target_mean": self.target_scaler.mean,
-            "target_scale": self.target_scaler.scale,
-            "pod_mean": self.pod.mean,
-            "pod_basis": self.pod.basis,
-            "pod_weights": self.pod.weights,
+            "input_transform": self.input_scaler.get_state(),
+            "target_transform": self.target_scaler.get_state(),
+            "pod": self.pod.get_state(),
         }
         write_artifact(path, meta, tree)
 
@@ -231,7 +281,7 @@ class PODSurrogate:
 
 
 def load_surrogate(path):
-    from .persistence import read_metadata, read_arrays, build_layer
+    from .persistence import read_metadata, read_arrays, build_layer, build_component
     from .training import Trainer
 
     meta = read_metadata(path, "pod")
@@ -244,43 +294,29 @@ def load_surrogate(path):
         meta["input_names"],
         meta["rank"],
         input_units=meta["input_units"],
+        input_transform=build_component(meta["input_transform"]),
+        target_transform=build_component(meta["target_transform"]),
     )
-    result.pod.sample_shape = tuple(meta["sample_shape"])
-    n = int(np.prod(result.pod.sample_shape))
-
-    def zero(*shape):
-        return jnp.zeros(shape, trainer.dtype)
-
     template = {
         "params": trainer.state.params,
         "state": trainer.state.model_state,
-        "input_mean": zero(len(result.input_names)),
-        "input_scale": zero(len(result.input_names)),
-        "target_mean": zero(result.pod.rank),
-        "target_scale": zero(result.pod.rank),
-        "pod_mean": zero(n),
-        "pod_basis": zero(n, result.pod.rank),
-        "pod_weights": zero(n),
+        "input_transform": result.input_scaler.state_template(
+            len(result.input_names), trainer.dtype
+        ),
+        "target_transform": result.target_scaler.state_template(result.pod.rank, trainer.dtype),
+        "pod": result.pod.state_template(meta["sample_shape"], trainer.dtype),
     }
     data = read_arrays(path, template)
-    for name, value in data.items():
-        if name not in ("params", "state") and not np.isfinite(value).all():
-            raise ValueError("Nonfinite preprocessing asset")
-    if any(
-        (np.asarray(data[name]) <= 0).any()
-        for name in ("input_scale", "target_scale", "pod_weights")
-    ):
-        raise ValueError("Preprocessing scales and weights must be positive")
     trainer.state = trainer.state._replace(params=data["params"], model_state=data["state"])
-    result.input_scaler.mean, result.input_scaler.scale = data["input_mean"], data["input_scale"]
-    result.target_scaler.mean, result.target_scaler.scale = (
-        data["target_mean"],
-        data["target_scale"],
-    )
-    result.pod.mean, result.pod.basis, result.pod.weights = (
-        data["pod_mean"],
-        data["pod_basis"],
-        data["pod_weights"],
-    )
+    result.input_scaler.restore(data["input_transform"])
+    result.target_scaler.restore(data["target_transform"])
+    result.pod.restore(data["pod"], meta["sample_shape"])
     result.schema.split(jnp.zeros((1, *result.pod.sample_shape)))
+    if meta["input_shape"][-1] != len(result.input_names):
+        raise ValueError("Input schema dimensions do not match the model")
+    result.predict_array(jnp.zeros((1, len(result.input_names)), trainer.dtype))
     return result
+
+
+# Register built-in transforms lazily with the optional application module.
+register_component("StandardScaler", StandardScaler)

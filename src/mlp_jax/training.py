@@ -150,6 +150,7 @@ class Trainer:
             raise ValueError("Provide arrays with targets or a restartable factory(epoch) of Batch")
         arrays = None if callable(x) else self._batch(Batch(x, y))
         compiled = None
+        compiled_signature = None
         for _ in range(epochs):
             if arrays is None:
                 batches = x(self.epoch)
@@ -171,8 +172,10 @@ class Trainer:
                 batch = self._batch(item)
                 if self.state is None:
                     self.initialize(batch.inputs)
-                if compiled is None:
+                self.validate_optimizer()
+                if compiled is None or compiled_signature != self._optimizer_signature:
                     compiled = self.make_step()
+                    compiled_signature = self._optimizer_signature
                 candidate, metrics = compiled(self.state, batch)
                 if not isinstance(candidate, TrainingState) or not isinstance(metrics, dict):
                     raise ValueError("A step must return TrainingState and a metrics dictionary")

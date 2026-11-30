@@ -1,13 +1,11 @@
 """Explicit synthetic thermochemical state contract; no reaction chemistry implied."""
 
 from dataclasses import dataclass, asdict
-import json
 from pathlib import Path
-import tempfile
 import jax.numpy as jnp
 import numpy as np
 from .cfd import load_surrogate
-from .persistence import read_metadata, versions
+from .persistence import artifact_stage, read_metadata, versions
 
 
 @dataclass
@@ -182,25 +180,17 @@ class ThermochemicalSurrogate:
         }
 
     def export(self, path):
-        path = Path(path).resolve()
-        if path.exists():
-            raise ValueError("Artifact already exists")
-        path.parent.mkdir(parents=True, exist_ok=True)
-        with tempfile.TemporaryDirectory(dir=path.parent) as temporary:
-            stage = Path(temporary) / "artifact"
-            stage.mkdir()
+        meta = {
+            "format_version": 1,
+            "kind": "thermochemical",
+            "dependencies": versions(),
+            "schema": asdict(self.schema),
+            "closure": {"type": "ideal_gas_constant_cp", "config": asdict(self.closure)},
+            "constraints": asdict(self.constraints),
+            "units": self.schema.units,
+        }
+        with artifact_stage(path, meta) as stage:
             self.surrogate.export(stage / "pipeline")
-            meta = {
-                "format_version": 1,
-                "kind": "thermochemical",
-                "dependencies": versions(),
-                "schema": asdict(self.schema),
-                "closure": {"type": "ideal_gas_constant_cp", "config": asdict(self.closure)},
-                "constraints": asdict(self.constraints),
-                "units": self.schema.units,
-            }
-            (stage / "metadata.json").write_text(json.dumps(meta, indent=2, allow_nan=False))
-            stage.rename(path)
 
 
 def load_thermochemical(path):

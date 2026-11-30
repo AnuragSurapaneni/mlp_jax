@@ -1,6 +1,7 @@
 """Versioned JSON configuration and Orbax numerical storage, without pickle."""
 
 from dataclasses import asdict
+from contextlib import contextmanager
 import importlib.metadata
 import json
 from pathlib import Path
@@ -109,7 +110,9 @@ def metadata(trainer, kind):
     }
 
 
-def write_artifact(path, meta, tree):
+@contextmanager
+def artifact_stage(path, meta):
+    """Publish an artifact directory only after every writer has succeeded."""
     path = Path(path).resolve()
     if path.exists():
         raise ValueError(f"Artifact already exists: {path}")
@@ -118,10 +121,15 @@ def write_artifact(path, meta, tree):
         stage = Path(temporary) / "artifact"
         stage.mkdir()
         (stage / "metadata.json").write_text(json.dumps(meta, indent=2, allow_nan=False))
+        yield stage
+        stage.rename(path)
+
+
+def write_artifact(path, meta, tree):
+    with artifact_stage(path, meta) as stage:
         with ocp.StandardCheckpointer() as checkpointer:
             checkpointer.save(stage / "arrays", tree)
             checkpointer.wait_until_finished()
-        stage.rename(path)
 
 
 def read_metadata(path, kind):

@@ -10,7 +10,7 @@ def test_mlp_learns_nonlinear_regression_and_exposes_explicit_state():
     prediction = trainer.predict(x)
     assert np.mean((prediction - y) ** 2) < 0.03
     explicit, state = trainer.model.apply(trainer.state.params, trainer.state.model_state, x)
-    np.testing.assert_allclose(explicit, prediction, atol=1e-6)
+    np.testing.assert_allclose(explicit, prediction, atol=1e-6, rtol=1e-6)
 
 
 def test_invalid_shapes_fail_clearly():

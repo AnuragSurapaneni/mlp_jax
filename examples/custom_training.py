@@ -37,5 +37,21 @@ class ScaleStep:
 register_layer("example.Scale", Scale)
 register_component("example.ScaleStep", ScaleStep)
 trainer = Trainer(Scale(), train_step=ScaleStep())
-trainer.fit(lambda epoch: [Batch(jnp.ones((4, 1)), jnp.ones((4, 1)) * 2)], epochs=40)
+records = []
+
+
+def log_epoch(trainer, metrics):
+    records.append(metrics)
+
+
+trainer.fit(
+    lambda epoch: [
+        Batch(jnp.ones((3, 1)), jnp.ones((3, 1)) * 2),
+        Batch(jnp.ones((1, 1)), jnp.ones((1, 1)) * 2),
+    ],
+    epochs=40,
+    validation_data=(jnp.ones((2, 1)), jnp.ones((2, 1)) * 2),
+    callbacks=[log_epoch],
+)
+print({"epochs_logged": len(records), "last_metrics": records[-1]})
 print({"prediction": float(trainer.predict([[1.0]])[0, 0])})
