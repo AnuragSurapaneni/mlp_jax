@@ -2,7 +2,7 @@
 
 ## Current Repository State
 
-This directory currently contains no source code, dependency manifests, tests, or Git metadata. Treat the conventions below as a starting point; update this guide when the project establishes its implementation and tooling.
+The package uses a functional JAX/Flax NNX core with a high-level trainer and optional CFD/POD and thermochemical inference modules. Source lives in `src/mlp_jax/`, public-behaviour tests in `tests/`, and runnable demonstrations in `examples/`.
 
 ## Project Structure & Module Organization
 
@@ -10,21 +10,21 @@ When adding the first implementation, keep reusable Python modules in `src/`, au
 
 ## Build, Test, and Development Commands
 
-No build, installation, or test commands are configured yet. When choosing dependency management, record exact setup and execution commands in `README.md` and declare dependencies in a project manifest such as `pyproject.toml`.
+Install with `python -m pip install -e '.[dev]'`. Run `python -m mypy`, `python -m ruff check src tests examples`, and `python -m build` for type, lint, and packaging checks. See `README.md` for pinned compatibility versions.
 
-Once pytest is configured, use `python -m pytest` to run the test suite. Document any required environment variables, accelerator configuration, or optional dependencies alongside the relevant command.
+Use `python -m pytest` to run the test suite. Document any required environment variables, accelerator configuration, or optional dependencies alongside the relevant command.
 
 ## Coding Style & Naming Conventions
 
-For new Python code, use four-space indentation, `snake_case` for functions and modules, and `PascalCase` for classes. Prefer small functions with explicit inputs and outputs. No formatter or linter is configured; record the selected tools and their commands when introducing them.
+For new Python code, use four-space indentation, `snake_case` for functions and modules, and `PascalCase` for classes. Prefer small functions with explicit inputs and outputs. Use Ruff for formatting and linting. Keep custom layers and steps compatible with the documented explicit-state interfaces.
 
 ## Testing Guidelines
 
-Add tests alongside new behavior under `tests/`, using filenames such as `test_training.py` and descriptive `test_` function names. For numerical code, use fixed random seeds and explicit comparison tolerances. No testing framework or coverage threshold is currently established.
+Add tests alongside new behavior under `tests/`, using filenames such as `test_training.py` and descriptive `test_` function names. For numerical code, use fixed random seeds and explicit comparison tolerances. Use pytest; there is no numerical coverage threshold. Test public train/predict/export workflows and focused numerical behaviour.
 
 ## Commit & Pull Request Guidelines
 
-No Git history exists from which to infer commit conventions. Use concise, imperative subjects such as `Add model initialization`. Keep changes focused. Pull requests should explain the behavior added or changed, list validation commands and results, and link relevant issues when available.
+Use concise, imperative subjects such as `Add model initialization`. Keep changes focused. Pull requests should explain the behavior added or changed, list validation commands and results, and link relevant issues when available.
 
 ## Agent Instructions
 
